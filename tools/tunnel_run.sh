@@ -15,11 +15,15 @@ LOG=/tmp/danran_tunnel.log
 # ★ --edge-ip-version 4：cloudflared→Cloudflareエッジを IPv4 に固定。mini の IPv6 経路が
 #   不安定で、QUIC/IPv6 だと HTTP 遅延・WS中継(client→server)不調・URL不安定を招くため。
 # ★ --protocol http2：QUIC(UDP) より TCP の方が不安定網で安定しやすい。
-# ★ ポートは 8701（2026-07-29 に 8601 から移転。初代は 8501）。カーネルの TIME_WAIT 回収が
-#   長期稼働で止まりゾンビが恒久滞留→新規接続の SYN 握りつぶし→「真っ暗」になるため、
-#   蓄積したら未使用ポートへ引っ越して汚染ゼロの4タプル空間に逃げる（根治は mini 再起動のみ）。
-#   PORT は app の LaunchAgent 環境変数と一致させること。
-"$CF" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 --url http://127.0.0.1:${DANRAN_PORT:-8701} >> "$LOG" 2>&1 &
+# ★ ポートは ~/.danran_port が単一の真実（2026-11-04〜・自動ポート移転のため）。
+#   カーネルの TIME_WAIT 回収が長期稼働で止まりゾンビが恒久滞留→SYN 握りつぶし→「真っ暗」
+#   になるため、蓄積したら port_migrate.sh が未使用ポートへ引っ越す（ファイル更新＋kickstart）。
+#   ファイルが無ければ env DANRAN_PORT → 8701 の順でフォールバック。
+#   run.py / health_watch.sh / port_migrate.sh も同じファイルを読む。
+ENV_PORT=${DANRAN_PORT:-8701}
+DANRAN_PORT=$(cat "$HOME/.danran_port" 2>/dev/null | tr -cd '0-9')
+DANRAN_PORT=${DANRAN_PORT:-$ENV_PORT}
+"$CF" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 --url http://127.0.0.1:${DANRAN_PORT} >> "$LOG" 2>&1 &
 CFPID=$!
 URL=""
 for i in $(seq 1 40); do

@@ -18,6 +18,19 @@ import uuid
 # カレントディレクトリをこのファイルと同じ場所に固定
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
+# ── ポート解決（2026-11-04・自動ポート移転のため）──────────────────────────────
+#   単一の真実は ~/.danran_port（port_migrate.sh が TCP残骸蓄積時に書き換えて kickstart する）。
+#   ファイルが無ければ従来どおり env PORT → 8501。解決結果を env PORT に書き戻すことで、
+#   後段の stall-watch や Streamlit 起動引数は従来コードのまま同じ値を見る。
+#   tunnel_run.sh / health_watch.sh も同じファイルを読む。
+try:
+    with open(os.path.expanduser("~/.danran_port")) as _pf:
+        _p = _pf.read().strip()
+    if _p.isdigit():
+        os.environ["PORT"] = _p
+except OSError:
+    pass
+
 # ── IPv4 優先（mini 自前ホストの TLS handshake ストール対策）─────────────────
 #   macOS の mini では Supabase 等への IPv6/Happy Eyeballs 経路がたまに ~20秒ストールし、
 #   起動時 get_session_user() 等の DB クエリが刺さって「暗色スプラッシュのまま真っ暗」になる。

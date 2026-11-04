@@ -14,9 +14,19 @@ for i in 1 2 3 4 5; do
   curl -s -o /dev/null -m 3 "http://127.0.0.1:${PORT}/_stcore/health" || FAIL=$((FAIL+1))
 done
 
+# ★ TCP残骸の蓄積は自動でポート移転して解決する（2026-11-04・再起動レス運用）。
+#   port_migrate.sh は health 自身も bootout するため、launchctl submit の独立ジョブで
+#   起動する（このスクリプトの子プロセスだと bootout の巻き添えで死ぬ）。
+#   結果の通知（成功/失敗）は port_migrate.sh 自身が送る。
+if [ "$TW" -gt 2500 ]; then
+  echo "$(date '+%m-%d %H:%M:%S') TW=${TW} on ${PORT} -> auto port migrate" >> /tmp/danran_health_watch.log
+  launchctl remove com.danran.portmigrate 2>/dev/null
+  launchctl submit -l com.danran.portmigrate -- /bin/bash "$HOME/danran/tools/port_migrate.sh"
+  exit 0
+fi
+
 MSG=""
-[ "$TW" -gt 2500 ] && MSG="ポート${PORT}のTCP残骸が ${TW} 個に蓄積（2,500超）。次の空きポートへ移転か再起動を。"
-[ "$FAIL" -ge 2 ] && MSG="${MSG}ローカル接続が ${FAIL}/5 失敗。"
+[ "$FAIL" -ge 2 ] && MSG="ローカル接続が ${FAIL}/5 失敗。"
 [ -z "$MSG" ] && exit 0
 
 # 12時間に1回だけ通知

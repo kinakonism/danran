@@ -50,9 +50,14 @@ Mac mini で自前ホスト**する構成へ移行した。
   - `com.danran.tunnel` = `bash tools/tunnel_run.sh`（cloudflared 起動＋現 URL を `app_config` に登録）
   - `com.danran.deploy` = `bash tools/deploy_watch.sh`（30秒ごと・自動デプロイ。下記）
   - `com.danran.caffeinate` = `/usr/bin/caffeinate -s`（**システムスリープ恒久抑止**。2026-06-07 追加）
-  - `com.danran.health` = `bash tools/health_watch.sh`（1時間ごと健康監視。TCP残骸>5000 or ローカル接続
-    2/5失敗で まさと に Web Push「再起動どき」。12hに1回まで。2026-06-07 追加 — 82日稼働で
-    カーネルのTCP残骸掃除が停止→ポート枯渇→真っ暗、の再発を早期検知する）
+  - `com.danran.health` = `bash tools/health_watch.sh`（1時間ごと健康監視。2026-06-07 追加 — 82日稼働で
+    カーネルのTCP残骸掃除が停止→ポート枯渇→真っ暗、の再発を早期検知する。ローカル接続 2/5 失敗で
+    まさと に Web Push・12hに1回まで。**現行ポートの TCP残骸>2500 は通知ではなく自動ポート移転**
+    （2026-11-04〜）: `tools/port_migrate.sh` を `launchctl submit`（独立ジョブ・health 自身の bootout に
+    巻き込まれないため）で起動 → 次の空きポート（+100・残骸汚染なしを確認）を選び、app の `PORT`／
+    tunnel・health の `DANRAN_PORT` を PlistBuddy で書き換え → 3つを bootout→bootstrap（kickstart では
+    plist env が反映されない）→ 新ポートで health 確認 → まさとに「🚚引っ越し完了・対応不要」Push。
+    失敗時のみ「🏥移転失敗」Push。ログ `/tmp/danran_port_migrate.log`。**OS 再起動は不要になった**）
   - 確認: `launchctl print gui/$(id -u)/com.danran.app` ／ ログ `/tmp/danran_app.log`・`/tmp/danran_tunnel*.log`・`/tmp/danran_deploy.log`
   - ※GUIドメインなので mini ログイン中のみ稼働（mini は常時ログイン運用）。bridge(`com.danran.bridge`) と同流儀。
 - **★ mini のスリープ/App Nap 対策（2026-06-07・「久しぶりに開くと真っ暗」の根本原因）**:

@@ -58,7 +58,10 @@ def _start_stall_watch():
             try:
                 urllib.request.urlopen(
                     f"http://127.0.0.1:{port}/_stcore/health", timeout=6)
-                _t.sleep(30)   # 7s→30s: ループバック接続の浪費を抑える（TIME_WAIT蓄積対策）
+                # 30s→600s（2026-11-08）: カーネルの TIME_WAIT 回収停止時、このループバック接続が
+                # 1日2,880個のゾンビを量産し、ポート自動移転が毎日発動→ついに外向きポート全枯渇で
+                # トンネル断、まで起きた。診断価値（イベントループ停止の検知）は10分間隔でも十分。
+                _t.sleep(600)
             except Exception as e:
                 try:
                     with open("/tmp/danran_stall.log", "a") as f:
@@ -67,7 +70,7 @@ def _start_stall_watch():
                         faulthandler.dump_traceback(file=f)
                 except Exception:
                     pass
-                _t.sleep(30)   # 連発抑制
+                _t.sleep(300)  # 連発抑制（ダンプは1回取れれば十分・接続浪費も抑える）
     threading.Thread(target=_watch, daemon=True, name="danran-stall-watch").start()
 _start_stall_watch()
 

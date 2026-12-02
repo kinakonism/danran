@@ -1516,7 +1516,7 @@ _LP_COMPONENT_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "components", "longpress"
 )
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v184",   # プッシュ購読による自動ログイン（tryPushAutoLogin/restore_by_push）
+    "danran_lp_v185",   # 写真・動画アップローダを親ウィンドウ常駐化（複数枚送信が1枚で止まる対策）
     path=_LP_COMPONENT_DIR,
 )
 

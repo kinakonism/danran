@@ -298,7 +298,7 @@ JS コンポーネントをブラウザにキャッシュさせないため、�
 
 ```python
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v184",  # ← v184, v185... と上げる（現在 v184）
+    "danran_lp_v185",  # ← v185, v186... と上げる（現在 v185）
     path=_LP_COMPONENT_DIR,
 )
 ```
@@ -901,6 +901,22 @@ Android・PC 環境では何も起きないか、ブラウザがエラーを出�
 `render_messages`（2s）/`render_room_list`（5s）はナビゲーション後も独立して再実行されるため、  
 冒頭ガード（`_show_rooms`/`current_user`/`view`）がないと遷移直後に旧画面が一瞬ちらつく。両方に必須。
 
+### 写真・動画の送信ループを iframe の中で回さない（2026-12-02）
+
+「複数枚選んでも1枚しか送られない」「メンション（特に @AI）の直後に写真が送れない」の正体。
+送信ループ（圧縮→`/media/upload`→insert を await で順に回す）がコンポーネント iframe の中にあると、
+メッセージ着信（Realtime→`refresh_chat` の full rerun）で iframe が作り直された瞬間に、死んだ iframe の
+await は**二度と再開しない**（エラーもトーストも出ず黙って消える）。1枚目の insert が自分で
+`refresh_chat` を誘発するので、複数枚送信は構造的に1枚で止まっていた。写真を選んでいる最中に
+誰かが投稿した場合は、change ハンドラごと死んで1枚も送られない。
+→ file input・change ハンドラ・送信ループは**親ウィンドウ常駐**（`_danranParentUploader` を
+`toString()` して親へ注入＝`window._danranUp`。`installRealtime` と同じ考え方）。📷 ボタンの
+クリックにも親 realm の `up.open` を直接張る。進捗表示は親側が状態を持ち、ボタンが再注入されたら
+`up.sync()` で引き継ぐ。**注入する関数は iframe 側の変数を参照できない**（引数か `#_danran_cfg` から取る）。
+- 「await をまたぐ処理」を iframe に置くと同じ罠を踏む。数秒かかる処理は親 realm へ。
+- iOS 対策で `input.value=''` は change 時ではなく**次に開く直前**に行う（選択ファイルの実体を手放させない）。
+- 変更時は `UPLOADER_VER` を上げる（同じページ内で旧版が残っていても差し替わる）。
+
 ### メッセージ削除は user_id で認可
 
 `delete_message` は `user_name`（変更可能）ではなく `user_id`（UUID）で認可する。JS の `deleteMsg` も `ME_UID` を使う。名前を他人に合わせて他人のメッセージを消せてしまう穴を防ぐため。
@@ -919,7 +935,7 @@ uv run python run.py
 # → MCP ツール: mcp__supabase__get_logs
 
 # コンポーネントキャッシュが怪しいとき
-# → "danran_lp_v184" の数字をインクリメント（現在 v184）
+# → "danran_lp_v185" の数字をインクリメント（現在 v185）
 
 # iOS PWA など画面にログを出せない環境のデバッグ
 # → JS 側: 色付きの fixed div を一定時間表示する _dbg(color,msg) 方式、

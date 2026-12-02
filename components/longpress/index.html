@@ -3109,30 +3109,16 @@
         '#' + CAM_BTN_ID + ':active,#' + STAMP_BTN_ID + ':active{transform:scale(0.92);}';
       (pDoc.head || pDoc.body).appendChild(css);
 
-      // 非表示 file input
-      var fileInput = pDoc.createElement('input');
-      fileInput.type     = 'file';
-      fileInput.accept   = 'image/*,video/*';   // 写真＋動画
-      fileInput.multiple = true;   // ★ LINE 風: 複数選択して一気に送信
-      fileInput.id       = CAM_FILE_ID;
-      fileInput.style.display = 'none';
-      fileInput.addEventListener('change', function () {
-        var files = Array.prototype.slice.call(fileInput.files || []);
-        var imgs = files.filter(function (f) { return /^image\//.test(f.type || ''); });
-        var vids = files.filter(function (f) { return /^video\//.test(f.type || ''); });
-        if (imgs.length) handleImageUpload(imgs, room, avatar);
-        if (vids.length) handleVideoUpload(vids, room, avatar);
-        fileInput.value = '';
-      });
-      pDoc.body.appendChild(fileInput);
-
-      // 📷 ボタン
+      // 📷 ボタン。file input と送信処理は親ウィンドウ常駐のアップローダが持つ（installUploader 参照）。
+      //   クリックハンドラも親 realm の関数を直接張る＝この iframe が死んでもボタンは生きる。
+      var up  = installUploader(pDoc);
       var btn = pDoc.createElement('button');
       btn.id          = CAM_BTN_ID;
       btn.textContent = '📷';
       btn.title       = '写真・動画を送る';
-      btn.addEventListener('click', function () { fileInput.click(); });
+      if (up) btn.addEventListener('click', up.open);
       pDoc.body.appendChild(btn);
+      if (up) up.sync();   // 送信中に作り直された場合は進捗表示を引き継ぐ
 
       // 😊 スタンプボタン＋登録用の非表示 file input
       var stampInput = pDoc.createElement('input');
@@ -4138,155 +4124,258 @@
     } catch (e) {}
   }
 
-  // 1枚アップロード＋messages挿入（btn/トーストは呼び出し側が管理）
-  // ★ アップロード前にリサイズ＆JPEG圧縮（長辺1600px・品質0.82）。
-  //   スマホ写真は 5〜12MB あり、無圧縮だと 4G で読み込めず「グレーのまま」になるため。
-  //   EXIF 回転は createImageBitmap({imageOrientation:'from-image'}) で補正。
-  async function compressImage(file) {
-    try {
-      if (!file || !file.type || file.type.indexOf('image/') !== 0 || file.type === 'image/gif') return file;
-      var MAX = 1600;
-      var bmp;
-      try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
-      catch (e) { bmp = await createImageBitmap(file); }
-      var w = bmp.width, h = bmp.height;
-      var scale = Math.min(1, MAX / Math.max(w, h));
-      var nw = Math.max(1, Math.round(w * scale)), nh = Math.max(1, Math.round(h * scale));
-      var canvas = document.createElement('canvas');
-      canvas.width = nw; canvas.height = nh;
-      canvas.getContext('2d').drawImage(bmp, 0, 0, nw, nh);
-      try { bmp.close(); } catch (e) {}
-      var blob = await new Promise(function (res) {
-        canvas.toBlob(function (b) { res(b); }, 'image/jpeg', 0.82);
-      });
-      if (blob && blob.size > 0 && blob.size < file.size) return blob;  // 縮んだ時だけ採用
-      return file;
-    } catch (e) { return file; }
-  }
+  /* ════════════════════════════════════════
+   *  写真・動画アップローダ（親ウィンドウ常駐・2026-12-02）
+   *  ★ 以前は選択〜圧縮〜アップロード〜insert をこの iframe の中で回していた。
+   *    しかしメッセージ着信（Realtime→refresh_chat の full rerun）で iframe は作り直され、
+   *    死んだ iframe の await は二度と再開しない。その結果、
+   *      - 複数枚選択: 1枚目の insert が自分で refresh_chat を誘発 → 2枚目以降が黙って消える
+   *      - 写真を選んでいる最中に誰か（@AI の返信など）が投稿 → 1枚も送られない
+   *    が起きていた。file input・change ハンドラ・送信ループを丸ごと親ウィンドウの realm に
+   *    置き、iframe の生死と無関係に最後まで走らせる（installRealtime と同じ考え方）。
+   *  ★ この関数は toString() して親へ注入する。iframe 側の変数は一切参照できない
+   *    （必要な値は引数か #_danran_cfg から取る）。
+   * ════════════════════════════════════════ */
+  var UPLOADER_VER = 1;
+  var UP_FILE_ID   = '_danran_up_file';
+  function _danranParentUploader(VER, IDS) {
+    if (window._danranUp && window._danranUp.ver === VER) return;
+    var doc = document;
+    var st = { label: '', flash: '', chain: null, pick: null };
 
-  async function uploadOneImage(file, room, avatar) {
-    // ★ Supabase の egress(無料枠5.5GB)超過対策で R2 に保存（egress無料・worker配信）。
-    //   動画と同じ /media/upload へ。image_url は相対 /media/<key>（= worker オリジンで配信）。
-    var up   = await compressImage(file);
-    var base = '';
-    try { base = window.parent.location.origin; } catch (e) { base = ''; }
-    var uploadResp = await fetch(base + '/media/upload', {
-      method: 'POST',
-      headers: { 'content-type': up.type || 'image/jpeg', 'x-danran-auth': SB_KEY },
-      body: up,
-    });
-    if (!uploadResp.ok) {
-      var et = await uploadResp.text();
-      throw new Error('Upload ' + uploadResp.status + ': ' + et.slice(0, 120));
+    function cfg(a) {
+      var c = doc.getElementById(IDS.cfg);
+      return (c && c.getAttribute(a)) || '';
     }
-    var j = await uploadResp.json();
-    if (!j || !j.url) throw new Error('no url');
-    var imageUrl = (base || '') + j.url;   // 絶対URL（worker配信・他箇所のhttp判定と整合）
-    var insertResp = await sbPost('messages', {
-      // ★ user_id を必ず入れる（削除は user_id 認可のため、無いと画像が消せない）
-      room_name: room, user_id: ME_UID, user_name: ME, user_avatar: avatar,
-      content: '', image_url: imageUrl,
-    });
-    if (!insertResp.ok) throw new Error('Insert ' + insertResp.status);
-  }
-
-  // 複数ファイルを「選択順＝表示順」を保つため順番にアップロード。
-  //   連投扱いになるので build_messages_html がコンパクトグリッドにまとめてくれる。
-  //   単一 File でも FileList/配列でも受ける（後方互換）。
-  async function handleImageUpload(files, room, avatar) {
-    if (!files) return;
-    if (files.name && files.length === undefined) files = [files];   // 単一 File 互換
-    var list = Array.prototype.slice.call(files);
-    if (!list.length) return;
-    var btn = window.parent.document.getElementById(CAM_BTN_ID);
-    var total = list.length, done = 0, failed = 0;
-    if (btn) {
-      btn.style.pointerEvents = 'none';
-      btn.style.fontSize = total > 1 ? '0.72rem' : '';
-      btn.textContent = total > 1 ? ('0/' + total) : '⏳';
+    function ident(room, avatar) {
+      return {
+        room: room || cfg('data-room'), avatar: avatar || cfg('data-avatar'),
+        uid: cfg('data-uid'), name: cfg('data-user'),
+        sbUrl: cfg('data-sb-url'), sbKey: cfg('data-sb-key'),
+      };
     }
-    for (var i = 0; i < list.length; i++) {
-      // 各ファイル最大2回試行（一時的な通信エラーで連投が途切れにくくする）
-      var ok = false;
-      for (var attempt = 0; attempt < 2 && !ok; attempt++) {
-        try {
-          await uploadOneImage(list[i], room, avatar);
-          ok = true;
-        } catch (err) {
-          console.error('[danran-cam] upload error (try ' + (attempt + 1) + '):', err);
-          if (attempt === 0) { await new Promise(function (r) { setTimeout(r, 600); }); }
-        }
-      }
-      if (ok) done++; else failed++;
-      if (btn && total > 1) btn.textContent = (done + failed) + '/' + total;
-    }
-    if (btn) { btn.style.fontSize = ''; btn.style.pointerEvents = ''; }
-    if (failed === 0) {
-      // ✅ 成功トースト → リロードなし（5秒フラグメントが自動反映）
-      showToast(total > 1 ? ('📷 ' + total + '枚送信しました！') : '📷 写真を送信しました！');
-      if (btn) { btn.textContent = '✅'; setTimeout(function () { if (btn) btn.textContent = '📷'; }, 2500); }
-    } else {
-      showToast('❌ ' + failed + '枚送信失敗' + (done ? '（' + done + '枚成功）' : ''));
-      if (btn) btn.textContent = '📷';
-    }
-  }
-
-  // ── 動画送信（R2）──────────────────────────────────────────────────
-  //   写真は Supabase Storage のまま。動画は Worker 経由で R2 に保存（10GB無料・エッジ配信・
-  //   Range シーク可）。アップロードは /media/upload（同一オリジン=Worker）へ POST。
-  function videoDuration(file) {
-    return new Promise(function (res) {
+    function toast(msg, duration) {
+      duration = duration || 2500;
       try {
-        var v = document.createElement('video');
-        v.preload = 'metadata';
-        v.onloadedmetadata = function () { try { URL.revokeObjectURL(v.src); } catch (e) {} res(v.duration || 0); };
-        v.onerror = function () { res(0); };
-        v.src = URL.createObjectURL(file);
-      } catch (e) { res(0); }
-    });
-  }
-  async function uploadOneVideo(file, room, avatar) {
-    if (file.size > 90 * 1024 * 1024) throw new Error('TOO_BIG');
-    var dur = await videoDuration(file);
-    if (dur && dur > 61) throw new Error('TOO_LONG');
-    // /media/upload は Worker（=ページのオリジン）が処理。iframe からは親オリジン基準で叩く。
-    var base = '';
-    try { base = window.parent.location.origin; } catch (e) { base = ''; }
-    var resp = await fetch(base + '/media/upload', {
-      method: 'POST',
-      headers: { 'content-type': file.type || 'video/mp4', 'x-danran-auth': SB_KEY },
-      body: file,
-    });
-    if (!resp.ok) throw new Error('Upload ' + resp.status);
-    var j = await resp.json();
-    if (!j || !j.url) throw new Error('no url');
-    var insertResp = await sbPost('messages', {
-      room_name: room, user_id: ME_UID, user_name: ME, user_avatar: avatar,
-      content: '', video_url: j.url,
-    });
-    if (!insertResp.ok) throw new Error('Insert ' + insertResp.status);
-  }
-  async function handleVideoUpload(files, room, avatar) {
-    var list = Array.prototype.slice.call(files || []);
-    if (!list.length) return;
-    var btn = window.parent.document.getElementById(CAM_BTN_ID);
-    if (btn) { btn.style.pointerEvents = 'none'; btn.textContent = '⏳'; }
-    var done = 0, failed = 0, toolong = 0, toobig = 0;
-    for (var i = 0; i < list.length; i++) {
-      try { await uploadOneVideo(list[i], room, avatar); done++; }
-      catch (e) {
-        var m = String(e && e.message);
-        if (m.indexOf('TOO_LONG') >= 0) toolong++;
-        else if (m.indexOf('TOO_BIG') >= 0) toobig++;
-        else { failed++; console.error('[danran-vid] upload error:', e); }
+        var old = doc.getElementById('_danran_toast');
+        if (old) old.remove();
+        var t = doc.createElement('div');
+        t.id = '_danran_toast';
+        t.style.cssText =
+          'position:fixed;top:46%;left:50%;transform:translate(-50%,-50%);' +
+          'background:rgba(36,31,28,0.96);color:#fff;padding:12px 24px;border-radius:16px;' +
+          'font-size:0.95rem;font-weight:600;z-index:2147483600;pointer-events:none;' +
+          'box-shadow:0 8px 28px rgba(0,0,0,0.55);white-space:nowrap;max-width:80vw;' +
+          'text-align:center;opacity:0;transition:opacity 0.18s ease;';
+        t.textContent = msg;
+        t.setAttribute('data-toast-expire', String(Date.now() + duration));
+        doc.body.appendChild(t);
+        requestAnimationFrame(function () { t.style.opacity = '1'; });
+        setTimeout(function () {
+          t.style.transition = 'opacity 0.35s';
+          t.style.opacity = '0';
+          setTimeout(function () { if (t.parentNode) t.remove(); }, 380);
+        }, duration);
+      } catch (e) {}
+    }
+    // 📷 ボタンは iframe の再注入で作り直されるので、状態はここに持ち毎回 ID で引き直す
+    function sync() {
+      var b = doc.getElementById(IDS.btn);
+      if (!b) return;
+      if (st.label) {
+        b.style.pointerEvents = 'none';
+        b.style.fontSize = /\d/.test(st.label) ? '0.72rem' : '';
+        b.textContent = st.label;
+      } else {
+        b.style.pointerEvents = '';
+        b.style.fontSize = '';
+        b.textContent = st.flash || '📷';
       }
     }
-    if (btn) { btn.style.pointerEvents = ''; btn.textContent = '✅'; setTimeout(function () { if (btn) btn.textContent = '📷'; }, 2200); }
-    if (done) showToast(done > 1 ? ('🎥 動画' + done + '件を送信しました！') : '🎥 動画を送信しました！');
-    if (toolong) showToast('⚠️ 動画は60秒以内にしてね');
-    else if (toobig) showToast('⚠️ 動画が大きすぎます（短く撮ってね）');
-    else if (failed) showToast('❌ 動画の送信に失敗しました');
-    if (btn && !done) btn.textContent = '📷';
+    function setLabel(l) { st.label = l; sync(); }
+
+    function insertMessage(id, row) {
+      return fetch(id.sbUrl + '/rest/v1/messages', {
+        method: 'POST',
+        headers: {
+          'apikey': id.sbKey, 'Authorization': 'Bearer ' + id.sbKey,
+          'Content-Type': 'application/json', 'Prefer': 'return=minimal',
+        },
+        // ★ user_id を必ず入れる（削除は user_id 認可のため、無いと消せない）
+        body: JSON.stringify(Object.assign({
+          room_name: id.room, user_id: id.uid, user_name: id.name, user_avatar: id.avatar, content: '',
+        }, row)),
+      }).then(function (r) { if (!r.ok) throw new Error('Insert ' + r.status); });
+    }
+    async function putMedia(id, body, type) {
+      var resp = await fetch(location.origin + '/media/upload', {
+        method: 'POST',
+        headers: { 'content-type': type, 'x-danran-auth': id.sbKey },
+        body: body,
+      });
+      if (!resp.ok) {
+        var et = await resp.text();
+        throw new Error('Upload ' + resp.status + ': ' + et.slice(0, 120));
+      }
+      var j = await resp.json();
+      if (!j || !j.url) throw new Error('no url');
+      return j.url;
+    }
+
+    // アップロード前にリサイズ＆JPEG圧縮（長辺1600px・品質0.82）。
+    //   スマホ写真は 5〜12MB あり、無圧縮だと 4G で読み込めず「グレーのまま」になるため。
+    //   EXIF 回転は createImageBitmap({imageOrientation:'from-image'}) で補正。
+    async function compressImage(file) {
+      try {
+        if (!file || !file.type || file.type.indexOf('image/') !== 0 || file.type === 'image/gif') return file;
+        var MAX = 1600;
+        var bmp;
+        try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+        catch (e) { bmp = await createImageBitmap(file); }
+        var w = bmp.width, h = bmp.height;
+        var scale = Math.min(1, MAX / Math.max(w, h));
+        var nw = Math.max(1, Math.round(w * scale)), nh = Math.max(1, Math.round(h * scale));
+        var canvas = doc.createElement('canvas');
+        canvas.width = nw; canvas.height = nh;
+        canvas.getContext('2d').drawImage(bmp, 0, 0, nw, nh);
+        try { bmp.close(); } catch (e) {}
+        var blob = await new Promise(function (res) {
+          canvas.toBlob(function (b) { res(b); }, 'image/jpeg', 0.82);
+        });
+        if (blob && blob.size > 0 && blob.size < file.size) return blob;  // 縮んだ時だけ採用
+        return file;
+      } catch (e) { return file; }
+    }
+    async function sendImage(id, file) {
+      var up = await compressImage(file);
+      var path = await putMedia(id, up, up.type || 'image/jpeg');
+      // 絶対URL（worker配信・他箇所の http 判定と整合）
+      await insertMessage(id, { image_url: location.origin + path });
+    }
+    function videoDuration(file) {
+      return new Promise(function (res) {
+        try {
+          var v = doc.createElement('video');
+          v.preload = 'metadata';
+          v.onloadedmetadata = function () { try { URL.revokeObjectURL(v.src); } catch (e) {} res(v.duration || 0); };
+          v.onerror = function () { res(0); };
+          v.src = URL.createObjectURL(file);
+        } catch (e) { res(0); }
+      });
+    }
+    async function sendVideo(id, file) {
+      if (file.size > 90 * 1024 * 1024) throw new Error('TOO_BIG');
+      var dur = await videoDuration(file);
+      if (dur && dur > 61) throw new Error('TOO_LONG');
+      var path = await putMedia(id, file, file.type || 'video/mp4');
+      await insertMessage(id, { video_url: path });
+    }
+
+    // 「選択順＝表示順」を保つため1件ずつ順番に送る（連投は build_messages_html がグリッドにまとめる）
+    async function runJob(id, imgs, vids) {
+      var total = imgs.length + vids.length, n = 0;
+      var tick = function () { setLabel(total > 1 ? (n + '/' + total) : '⏳'); };
+      tick();
+      var imgOk = 0, imgNg = 0, vidOk = 0, vidNg = 0, toolong = 0, toobig = 0;
+      for (var i = 0; i < imgs.length; i++) {
+        // 各ファイル最大2回試行（一時的な通信エラーで連投が途切れにくくする）
+        var ok = false;
+        for (var attempt = 0; attempt < 2 && !ok; attempt++) {
+          try { await sendImage(id, imgs[i]); ok = true; }
+          catch (err) {
+            console.error('[danran-up] image error (try ' + (attempt + 1) + '):', err);
+            if (attempt === 0) await new Promise(function (r) { setTimeout(r, 600); });
+          }
+        }
+        if (ok) imgOk++; else imgNg++;
+        n++; tick();
+      }
+      for (var k = 0; k < vids.length; k++) {
+        try { await sendVideo(id, vids[k]); vidOk++; }
+        catch (e) {
+          var m = String(e && e.message);
+          if (m.indexOf('TOO_LONG') >= 0) toolong++;
+          else if (m.indexOf('TOO_BIG') >= 0) toobig++;
+          else { vidNg++; console.error('[danran-up] video error:', e); }
+        }
+        n++; tick();
+      }
+      var bad = imgNg + vidNg + toolong + toobig;
+      st.flash = bad ? '' : '✅';
+      setLabel('');
+      if (st.flash) setTimeout(function () { st.flash = ''; sync(); }, 2500);
+      if (toolong) toast('⚠️ 動画は60秒以内にしてね');
+      else if (toobig) toast('⚠️ 動画が大きすぎます（短く撮ってね）');
+      else if (imgNg) toast('❌ ' + imgNg + '枚送信失敗' + (imgOk ? '（' + imgOk + '枚成功）' : ''));
+      else if (vidNg) toast('❌ 動画の送信に失敗しました');
+      else if (vidOk && !imgOk) toast(vidOk > 1 ? ('🎥 動画' + vidOk + '件を送信しました！') : '🎥 動画を送信しました！');
+      else if (imgOk && !vidOk) toast(imgOk > 1 ? ('📷 ' + imgOk + '枚送信しました！') : '📷 写真を送信しました！');
+      else if (imgOk + vidOk) toast('📷 ' + (imgOk + vidOk) + '件送信しました！');
+    }
+    function send(files, room, avatar) {
+      var list = Array.prototype.slice.call(files || []);
+      var imgs = list.filter(function (f) { return /^image\//.test(f.type || ''); });
+      var vids = list.filter(function (f) { return /^video\//.test(f.type || ''); });
+      if (!imgs.length && !vids.length) return;
+      var id = ident(room, avatar);
+      if (!id.room || !id.uid || !id.sbKey) return;
+      st.chain = (st.chain || Promise.resolve())
+        .then(function () { return runJob(id, imgs, vids); })
+        .catch(function (e) { console.error('[danran-up] job error:', e); setLabel(''); });
+    }
+
+    function input() {
+      var inp = doc.getElementById(IDS.file);
+      if (inp && inp._danranUpVer === VER) return inp;
+      if (inp) inp.remove();
+      inp = doc.createElement('input');
+      inp.type = 'file';
+      inp.accept = 'image/*,video/*';
+      inp.multiple = true;   // LINE 風: 複数選択して一気に送信
+      inp.id = IDS.file;
+      inp.style.display = 'none';
+      inp._danranUpVer = VER;
+      inp.addEventListener('change', function () {
+        var p = st.pick || {};
+        st.pick = null;
+        // ★ ここで inp.value を消さない。iOS は value を消すと選択ファイルの実体（一時ファイル）を
+        //   手放すことがあり、順番待ちの2枚目以降が読めなくなる。次に開く直前（open）で消す。
+        send(inp.files, p.room, p.avatar);
+      });
+      doc.body.appendChild(inp);
+      return inp;
+    }
+    function open() {
+      if (st.label) return;   // 送信中は開かない（value を消すと送信中ファイルを巻き込むため）
+      var inp = input();
+      // 送信先はピッカーを開いた時点の部屋に固定する
+      st.pick = { room: cfg('data-room'), avatar: cfg('data-avatar') };
+      try { inp.value = ''; } catch (e) {}
+      inp.click();
+    }
+
+    window._danranUp = { ver: VER, open: open, send: send, sync: sync };
+  }
+  function installUploader(pDoc) {
+    try {
+      var pw = pDoc.defaultView || window.parent;
+      if (pw._danranUp && pw._danranUp.ver === UPLOADER_VER) return pw._danranUp;
+      var s = pDoc.createElement('script');
+      s.textContent = '(' + _danranParentUploader.toString() + ')(' + UPLOADER_VER + ','
+        + JSON.stringify({ btn: CAM_BTN_ID, file: UP_FILE_ID, cfg: CFG_ID }) + ');';
+      (pDoc.body || pDoc.head).appendChild(s);
+      s.remove();
+      return pw._danranUp || null;
+    } catch (e) { return null; }
+  }
+  // 画像ペースト等、📷 ボタン以外からの送信口。pDoc は呼び出し側が捕捉済みのものを渡す
+  //   （呼び出し元が死んだ iframe のハンドラだと window.parent が壊れていることがあるため）。
+  function handleImageUpload(files, room, avatar, pDoc) {
+    try {
+      if (files && files.name && files.length === undefined) files = [files];   // 単一 File 互換
+      var up = installUploader(pDoc || window.parent.document);
+      if (up) up.send(files, room, avatar);
+    } catch (e) { console.error('[danran-cam] handleImageUpload:', e); }
   }
 
   /* ════════════════════════════════════════
@@ -5074,7 +5163,7 @@
           if (imgFile) {
             var pasteRoom   = _cfgAttr('data-room');
             var pasteAvatar = _cfgAttr('data-avatar');
-            if (pasteRoom && ME_UID) handleImageUpload([imgFile], pasteRoom, pasteAvatar);
+            if (pasteRoom) handleImageUpload([imgFile], pasteRoom, pasteAvatar, pDoc);
           }
           return;
         }

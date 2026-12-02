@@ -1516,7 +1516,7 @@ _LP_COMPONENT_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "components", "longpress"
 )
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v186",   # 持ち主の iframe が死んだ長押しポップアップを掃除（✓削除が消えない対策）
+    "danran_lp_v187",   # 写真ピッカー中/送信中は復帰リロードを抑止する合図（_danranPickAt / busy）
     path=_LP_COMPONENT_DIR,
 )
 

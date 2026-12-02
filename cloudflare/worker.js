@@ -681,8 +681,13 @@ async function proxyHttp(request, url, env) {
             // 長時間離脱(>=20s)は復帰の瞬間に即リロード（health 待ちの間にユーザーが
             // ルームをタップ→入室→直後にリロードで入室破棄→ルーム選択へ逆戻り、を防ぐ）。
             // 短時間離脱は health を確認し、サーバが死んでいる時だけ復旧リロード。
-            'function res(){if(document.visibilityState!=="visible")return;var a=h?(Date.now()-h):0;h=0;' +
-            'if(a>=20000){location.reload();return;}' +
+            // ★ 例外: 写真ピッカーを開いたことによる hidden（iOS）と、写真・動画の送信中はリロードしない。
+            //   リロードすると選んだ写真／送信待ちの残りが全部消える（「複数枚選ぶと1枚しか送れない」）。
+            //   合図は親ウィンドウ常駐アップローダ（index.html の _danranParentUploader）が立てる。
+            'function res(){if(document.visibilityState!=="visible")return;var h0=h,a=h?(Date.now()-h):0;h=0;' +
+            'var up=window._danranUp,pk=window._danranPickAt||0;window._danranPickAt=0;' +
+            'var keep=(h0&&pk&&pk>=h0-5000)||(up&&up.busy&&up.busy());' +
+            'if(a>=20000&&!keep){location.reload();return;}' +
             'fetch("/_stcore/health",{cache:"no-store"}).then(function(r){if(!r.ok){rl();}}).catch(function(){rl();});}' +
             'document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden"){h=Date.now();}else{res();}});' +
             'window.addEventListener("pageshow",function(e){if(e.persisted)res();});' +

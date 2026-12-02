@@ -298,7 +298,7 @@ JS コンポーネントをブラウザにキャッシュさせないため、�
 
 ```python
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v186",  # ← v186, v187... と上げる（現在 v186）
+    "danran_lp_v187",  # ← v187, v188... と上げる（現在 v187）
     path=_LP_COMPONENT_DIR,
 )
 ```
@@ -938,7 +938,7 @@ uv run python run.py
 # → MCP ツール: mcp__supabase__get_logs
 
 # コンポーネントキャッシュが怪しいとき
-# → "danran_lp_v186" の数字をインクリメント（現在 v186）
+# → "danran_lp_v187" の数字をインクリメント（現在 v187）
 
 # iOS PWA など画面にログを出せない環境のデバッグ
 # → JS 側: 色付きの fixed div を一定時間表示する _dbg(color,msg) 方式、

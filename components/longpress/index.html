@@ -4152,7 +4152,7 @@
    *  ★ この関数は toString() して親へ注入する。iframe 側の変数は一切参照できない
    *    （必要な値は引数か #_danran_cfg から取る）。
    * ════════════════════════════════════════ */
-  var UPLOADER_VER = 1;
+  var UPLOADER_VER = 2;
   var UP_FILE_ID   = '_danran_up_file';
   function _danranParentUploader(VER, IDS) {
     if (window._danranUp && window._danranUp.ver === VER) return;
@@ -4366,11 +4366,15 @@
       var inp = input();
       // 送信先はピッカーを開いた時点の部屋に固定する
       st.pick = { room: cfg('data-room'), avatar: cfg('data-avatar') };
+      // ★ Worker の復帰ウォッチドッグ（20秒以上 hidden→復帰で即リロード）への合図。
+      //   iOS は写真ピッカー表示中にページを hidden 扱いにすることがあり、選ぶのに20秒以上かかると
+      //   戻った瞬間にリロードされて選んだ写真が消える。ピッカー起因の hidden はリロードさせない。
+      window._danranPickAt = Date.now();
       try { inp.value = ''; } catch (e) {}
       inp.click();
     }
 
-    window._danranUp = { ver: VER, open: open, send: send, sync: sync };
+    window._danranUp = { ver: VER, open: open, send: send, sync: sync, busy: function () { return !!st.label; } };
   }
   function installUploader(pDoc) {
     try {

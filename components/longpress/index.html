@@ -691,12 +691,24 @@
   }
 
   var POPUP_BACK_ID = '_danran_lp_back';
+  function inDelGrace(pDoc) {
+    return Date.now() - (pDoc._danranInDelConfirm || 0) < 600;
+  }
+  // scan() から呼ぶ: 持ち主の iframe が死んだポップアップを片付ける。
+  //   ポップアップのボタンは開いた iframe のクロージャ（setTimeout/fetch）で動くので、開いた後に
+  //   iframe が作り直されると押しても何も起きず、押下ハイライトのまま画面に残り続ける。
+  function sweepOrphanPopup() {
+    try {
+      var o = window.parent.document.getElementById(POPUP_ID);
+      if (o && o._danranOwner !== window) hidePopup();
+    } catch (e) {}
+  }
   function hidePopup() {
     try {
       var pDoc = window.parent.document;
       var o = pDoc.getElementById(POPUP_ID);      if (o) o.remove();
       var b = pDoc.getElementById(POPUP_BACK_ID); if (b) b.remove();
-      pDoc._danranInDelConfirm = false;
+      pDoc._danranInDelConfirm = 0;
     } catch (e) {}
   }
 
@@ -1052,6 +1064,7 @@
 
       var pop = pDoc.createElement('div');
       pop.id = POPUP_ID;
+      pop._danranOwner = window;   // 持ち主の iframe（sweepOrphanPopup が死活判定に使う）
       pop.style.cssText =
         'position:fixed;z-index:2147483647;top:' + topPx + 'px;left:50%;transform:translateX(-50%);' +
         'background:#241f1c;border:1px solid rgba(255,255,255,0.13);border-radius:18px;' +
@@ -1126,8 +1139,9 @@
             Array.prototype.slice.call(rowAction.childNodes).forEach(function (c) {
               if (c !== b) c.style.display = 'none';
             });
-            // バックドロップによる誤クローズを防ぐフラグ
-            pDoc._danranInDelConfirm = true;
+            // ボタンが化けた直後の合成タップで誤クローズしないよう、少しの間だけ外タップを無視する。
+            //   （以前は確認中ずっと外タップ無効＝持ち主の iframe が死ぬと二度と閉じられなかった）
+            pDoc._danranInDelConfirm = Date.now();
           } else {
             deleteMsg(msgId).then(function (res) {
               hidePopup();
@@ -1197,11 +1211,11 @@
       back.id = POPUP_BACK_ID;
       back.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:transparent;';
       back.addEventListener('touchstart', function (e) {
-        if (pDoc._danranInDelConfirm) return;   // 削除確認中は誤クローズ禁止
+        if (inDelGrace(pDoc)) return;   // 削除確認に入った直後は誤クローズ禁止
         e.preventDefault(); e.stopPropagation(); hidePopup();
       }, { passive: false });
       back.addEventListener('click', function (e) {
-        if (pDoc._danranInDelConfirm) return;
+        if (inDelGrace(pDoc)) return;
         e.preventDefault(); e.stopPropagation(); hidePopup();
       });
       pDoc.body.appendChild(back);
@@ -1226,6 +1240,7 @@
       var rect = pillEl.getBoundingClientRect();
       var pop  = pDoc.createElement('div');
       pop.id = POPUP_ID;
+      pop._danranOwner = window;   // 持ち主の iframe（sweepOrphanPopup が死活判定に使う）
       pop.style.cssText =
         'position:fixed;z-index:2147483647;left:50%;transform:translateX(-50%);' +
         'background:#241f1c;border:1px solid rgba(255,255,255,0.13);border-radius:16px;' +
@@ -1352,7 +1367,7 @@
       //   開いた直後（250ms以内）の合成タップでは閉じない。
       var pop = pDoc.getElementById(POPUP_ID);
       if (pop && !pop.contains(e.target) && Date.now() - (pDoc._danranPopupAt || 0) > 250
-          && !pDoc._danranInDelConfirm) {
+          && !inDelGrace(pDoc)) {
         hidePopup();
       }
       curPill = e.target && e.target.closest ? e.target.closest('[data-react-pill]') : null;
@@ -2422,6 +2437,7 @@
     reconcileOptimistic();  // 楽観バブル: 本物が届いたら消す/失敗表示
     updateAiThinking();     // AI考え中バブル: 最後のメッセージ状態から表示/非表示を判定（ポーリング駆動）
     sweepToast();           // 期限切れトーストの掃除（死んだ iframe タイマー対策）
+    sweepOrphanPopup();     // 死んだ iframe が開いたポップアップの掃除
     scrollToLatestOnEnter(); // チャット入室時に最新メッセージへ即移動
     scrollTopOnEditEnter();  // 編集系画面に入った瞬間だけ先頭へ（変なスクロール継承を防ぐ）
     unreadBanner();          // 入室時に未読があれば上部に「N件の未読」バナーを出す

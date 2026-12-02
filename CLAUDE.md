@@ -298,7 +298,7 @@ JS コンポーネントをブラウザにキャッシュさせないため、�
 
 ```python
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v185",  # ← v185, v186... と上げる（現在 v185）
+    "danran_lp_v186",  # ← v186, v187... と上げる（現在 v186）
     path=_LP_COMPONENT_DIR,
 )
 ```
@@ -914,6 +914,9 @@ await は**二度と再開しない**（エラーもトーストも出ず黙っ�
 クリックにも親 realm の `up.open` を直接張る。進捗表示は親側が状態を持ち、ボタンが再注入されたら
 `up.sync()` で引き継ぐ。**注入する関数は iframe 側の変数を参照できない**（引数か `#_danran_cfg` から取る）。
 - 「await をまたぐ処理」を iframe に置くと同じ罠を踏む。数秒かかる処理は親 realm へ。
+- 長押しポップアップも同類（開いた後に iframe が死ぬとボタンが無反応で「✓ 削除」が残り続けた）。
+  `pop._danranOwner` に持ち主の window を記録し、生きた iframe の `sweepOrphanPopup()`（scan 毎）が片付ける。
+  削除確認中の外タップ無効は「入った直後 600ms だけ」（`inDelGrace`）。確認中ずっと無効にすると閉じる手段がなくなる。
 - iOS 対策で `input.value=''` は change 時ではなく**次に開く直前**に行う（選択ファイルの実体を手放させない）。
 - 変更時は `UPLOADER_VER` を上げる（同じページ内で旧版が残っていても差し替わる）。
 
@@ -935,7 +938,7 @@ uv run python run.py
 # → MCP ツール: mcp__supabase__get_logs
 
 # コンポーネントキャッシュが怪しいとき
-# → "danran_lp_v185" の数字をインクリメント（現在 v185）
+# → "danran_lp_v186" の数字をインクリメント（現在 v186）
 
 # iOS PWA など画面にログを出せない環境のデバッグ
 # → JS 側: 色付きの fixed div を一定時間表示する _dbg(color,msg) 方式、

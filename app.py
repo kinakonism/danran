@@ -1516,7 +1516,7 @@ _LP_COMPONENT_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "components", "longpress"
 )
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v188",   # メンション補完・送信検知フックを生きた iframe へ付け替え（takeOverHook）
+    "danran_lp_v189",   # 持ち主判定を window ではなく読み込み固有の印(SELF)に
     path=_LP_COMPONENT_DIR,
 )
 

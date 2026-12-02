@@ -83,6 +83,10 @@
   function dlog()  { if (DEBUG) { try { console.log.apply(console, arguments); }  catch (e) {} } }
   function dwarn() { if (DEBUG) { try { console.warn.apply(console, arguments); } catch (e) {} } }
 
+  // この読み込み（スクリプト実行）に固有の印。「親ドキュメントに置いた物の持ち主は自分か」の判定に使う。
+  // ★ window では判定できない: iframe 要素が同じまま中身だけ読み直されると contentWindow(WindowProxy) は
+  //   同一オブジェクトのままなので、新しい読み込みが「自分が持ち主」と誤認して付け替えをスキップする。
+  var SELF = {};
   var LP_MS           = 500;
   var STORAGE_KEY     = 'danran_session';
   var LOGOUT_KEY      = 'danran_logged_out';   // 明示ログアウト端末の印（プッシュ購読自動ログインを抑止・再ログインで解除）
@@ -700,7 +704,7 @@
   function sweepOrphanPopup() {
     try {
       var o = window.parent.document.getElementById(POPUP_ID);
-      if (o && o._danranOwner !== window) hidePopup();
+      if (o && o._danranOwner !== SELF) hidePopup();
     } catch (e) {}
   }
   function hidePopup() {
@@ -1064,7 +1068,7 @@
 
       var pop = pDoc.createElement('div');
       pop.id = POPUP_ID;
-      pop._danranOwner = window;   // 持ち主の iframe（sweepOrphanPopup が死活判定に使う）
+      pop._danranOwner = SELF;   // 持ち主（sweepOrphanPopup が死活判定に使う）
       pop.style.cssText =
         'position:fixed;z-index:2147483647;top:' + topPx + 'px;left:50%;transform:translateX(-50%);' +
         'background:#241f1c;border:1px solid rgba(255,255,255,0.13);border-radius:18px;' +
@@ -1240,7 +1244,7 @@
       var rect = pillEl.getBoundingClientRect();
       var pop  = pDoc.createElement('div');
       pop.id = POPUP_ID;
-      pop._danranOwner = window;   // 持ち主の iframe（sweepOrphanPopup が死活判定に使う）
+      pop._danranOwner = SELF;   // 持ち主（sweepOrphanPopup が死活判定に使う）
       pop.style.cssText =
         'position:fixed;z-index:2147483647;left:50%;transform:translateX(-50%);' +
         'background:#241f1c;border:1px solid rgba(255,255,255,0.13);border-radius:16px;' +
@@ -4953,9 +4957,9 @@
    *  登録用の on(type, fn, capture) を返す。登録順＝発火順なので、呼ぶ順番（メンション→送信）は保つこと。 */
   function takeOverHook(pDoc, key) {
     var reg = pDoc[key];
-    if (reg && reg.owner === window) return null;
+    if (reg && reg.owner === SELF) return null;
     if (reg) reg.list.forEach(function (l) { try { pDoc.removeEventListener(l[0], l[1], l[2]); } catch (e) {} });
-    reg = pDoc[key] = { owner: window, list: [] };
+    reg = pDoc[key] = { owner: SELF, list: [] };
     return function (type, fn, cap) { pDoc.addEventListener(type, fn, cap); reg.list.push([type, fn, cap]); };
   }
 

@@ -298,7 +298,7 @@ JS コンポーネントをブラウザにキャッシュさせないため、�
 
 ```python
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v188",  # ← v188, v189... と上げる（現在 v188）
+    "danran_lp_v189",  # ← v189, v190... と上げる（現在 v189）
     path=_LP_COMPONENT_DIR,
 )
 ```
@@ -924,11 +924,14 @@ Android・PC 環境では何も起きないか、ブラウザがエラーを出�
   ブラウザは「昔の注入スクリプト入り」のキャッシュを使い続ける（worker.js の注入を直しても反映されない）。
   → ページ要求では条件付きヘッダを落とし、HTML 応答は `etag` を外して `cache-control: no-store`。
 - **長押しポップアップ**: 開いた後に持ち主の iframe が死ぬとボタンが無反応で「✓ 削除」が残り続けた。
-  `pop._danranOwner` に持ち主を記録し、生きた iframe の `sweepOrphanPopup()`（scan 毎）が片付ける。
+  `pop._danranOwner`（=`SELF`）に持ち主を記録し、生きた iframe の `sweepOrphanPopup()`（scan 毎）が片付ける。
   削除確認中の外タップ無効は入った直後 600ms だけ（`inDelGrace`）。ずっと無効にすると閉じる手段がなくなる。
 - **「1回だけ張る」常駐フック**（メンション補完・送信検知）: 最初の iframe 所有のままだと、Chrome 系では遷移を
   1回挟むだけで「@ を打っても候補が出ない」。`takeOverHook()` で scan 毎に生きた iframe へ付け替える
   （前の持ち主のリスナは外す。登録順＝発火順なのでメンション→送信の順を保つ）。
+- **持ち主の判定に `window` を使わない**: iframe 要素が同じまま中身だけ読み直されると `contentWindow` は同一
+  オブジェクトのままで、新しい読み込みが「自分が持ち主」と誤認する（起動直後のセッション復元で実際に起きた）。
+  読み込みごとに固有の `SELF = {}` と比較する。`pop._danranOwner` も同じ。
 - iOS 対策で `input.value=''` は change 時ではなく**次に開く直前**に行う。
 - アップローダ変更時は `UPLOADER_VER` を上げる。
 
@@ -954,7 +957,7 @@ uv run python run.py
 # → MCP ツール: mcp__supabase__get_logs
 
 # コンポーネントキャッシュが怪しいとき
-# → "danran_lp_v188" の数字をインクリメント（現在 v188）
+# → "danran_lp_v189" の数字をインクリメント（現在 v189）
 
 # iOS PWA など画面にログを出せない環境のデバッグ
 # → JS 側: 色付きの fixed div を一定時間表示する _dbg(color,msg) 方式、

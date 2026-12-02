@@ -4945,9 +4945,26 @@
    *  ★ Streamlit(React) 管理の textarea は native setter + input イベントで値を反映する。
    * ════════════════════════════════════════ */
   var POP_ID = '_danran_mention_pop';
+  /* 親ドキュメントに張る常駐フック（メンション補完・送信検知）の持ち主を、生きた iframe へ付け替える。
+   *  ★ 以前は「最初の iframe が1回だけ張る」方式だった。画面遷移で iframe が作り直されると
+   *    Chrome 系は死んだ iframe のリスナを実行しないため、遷移を1回挟むだけで「@ を打っても
+   *    候補が出ない」「送信中バブルが出ない」「画像ペーストが効かない」状態になっていた。
+   *  scan() が毎回呼ぶ。自分が持ち主なら null（何もしない）。違えば前の持ち主のリスナを外し、
+   *  登録用の on(type, fn, capture) を返す。登録順＝発火順なので、呼ぶ順番（メンション→送信）は保つこと。 */
+  function takeOverHook(pDoc, key) {
+    var reg = pDoc[key];
+    if (reg && reg.owner === window) return null;
+    if (reg) reg.list.forEach(function (l) { try { pDoc.removeEventListener(l[0], l[1], l[2]); } catch (e) {} });
+    reg = pDoc[key] = { owner: window, list: [] };
+    return function (type, fn, cap) { pDoc.addEventListener(type, fn, cap); reg.list.push([type, fn, cap]); };
+  }
+
   function setupMentionAutocomplete(pDoc) {
-    if (pDoc._danranMentionHook) return;
-    pDoc._danranMentionHook = true;
+    if (pDoc._danranMentionHook) return;   // 旧版（付け替え非対応）がこのページで張り済み → リロードまで任せる
+    var on = takeOverHook(pDoc, '_danranMentionReg');
+    if (!on) return;
+    // 候補ポップは前の iframe が自分のハンドラ付きで作ったもの → 捨てて作り直させる
+    var stalePop = pDoc.getElementById(POP_ID); if (stalePop) stalePop.remove();
 
     var state = { at: -1, caret: -1, list: [], idx: 0 };
 
@@ -5102,7 +5119,7 @@
     }
     var NAV = { ArrowDown: 1, ArrowUp: 1, Enter: 1, Tab: 1, Escape: 1 };
     // キーボード操作（pop が開いている間だけ横取り。SendHook より先に登録＝先に発火）
-    pDoc.addEventListener('keydown', function (e) {
+    on('keydown', function (e) {
       var ta = e.target;
       if (!ta || !ta.closest || !ta.closest('[data-testid="stChatInput"]')) return;
       var p = pDoc.getElementById(POP_ID);
@@ -5121,21 +5138,21 @@
       }
     }, true);
     // 入力・カーソル移動で候補を更新
-    pDoc.addEventListener('input', function (e) {
+    on('input', function (e) {
       if (e.target && e.target.closest && e.target.closest('[data-testid="stChatInput"]')) update();
     }, true);
-    pDoc.addEventListener('keyup', function (e) {
+    on('keyup', function (e) {
       if (NAV[e.key]) return;
       if (e.target && e.target.closest && e.target.closest('[data-testid="stChatInput"]')) update();
     }, true);
-    pDoc.addEventListener('click', function (e) {
+    on('click', function (e) {
       if (e.target && e.target.closest && e.target.closest('[data-testid="stChatInput"]')) {
         setTimeout(update, 0);
       } else if (!e.target || !e.target.closest || !e.target.closest('#' + POP_ID)) {
         hide();   // 入力欄/候補以外をタップ → 閉じる
       }
     }, true);
-    pDoc.addEventListener('focusout', function (e) {
+    on('focusout', function (e) {
       if (e.target && e.target.closest && e.target.closest('[data-testid="stChatInput"]')) {
         setTimeout(hide, 200);   // タップ確定の余地を残して閉じる
       }
@@ -5143,8 +5160,9 @@
   }
 
   function setupChatSendHook(pDoc) {
-    if (pDoc._danranSendHook) return;
-    pDoc._danranSendHook = true;
+    if (pDoc._danranSendHook) return;   // 旧版（付け替え非対応）が張り済み → リロードまで任せる
+    var on = takeOverHook(pDoc, '_danranSendReg');
+    if (!on) return;
 
     // ── ペースト正規化 ──────────────────────────────────────────
     //   iOS で Google「共有でコピー」等のリッチ/複数項目クリップボードは textarea に
@@ -5165,7 +5183,7 @@
       var p = s + txt.length;
       try { ta.setSelectionRange(p, p); ta.focus(); } catch (x) {}
     }
-    pDoc.addEventListener('paste', function (e) {
+    on('paste', function (e) {
       var ta = e.target;
       if (!ta || !ta.closest || !ta.closest('[data-testid="stChatInput"]')) return;
       var cd = e.clipboardData || (pDoc.defaultView && pDoc.defaultView.clipboardData);
@@ -5211,7 +5229,7 @@
     //   st.chat_input は素の Enter で送信してしまうため、document capture で
     //   Streamlit のハンドラに届く前に止める（preventDefault しない＝textarea 既定の改行は活かす）。
     //   IME 変換確定の Enter（isComposing / keyCode 229）はそのまま通す。
-    pDoc.addEventListener('keydown', function (e) {
+    on('keydown', function (e) {
       var ta = e.target;
       if (!ta || !ta.closest || !ta.closest('[data-testid="stChatInput"]')) return;
       if (e.key !== 'Enter') return;
@@ -5234,7 +5252,7 @@
       _insertIntoTa(ta, '\n');
     }, true);
     // 送信ボタン
-    pDoc.addEventListener('click', function (e) {
+    on('click', function (e) {
       var btn = e.target && e.target.closest && e.target.closest('[data-testid="stChatInputSubmitButton"]');
       if (!btn) return;
       var ta = pDoc.querySelector('[data-testid="stChatInput"] textarea');

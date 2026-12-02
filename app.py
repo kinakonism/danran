@@ -1516,7 +1516,7 @@ _LP_COMPONENT_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "components", "longpress"
 )
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v187",   # 写真ピッカー中/送信中は復帰リロードを抑止する合図（_danranPickAt / busy）
+    "danran_lp_v188",   # メンション補完・送信検知フックを生きた iframe へ付け替え（takeOverHook）
     path=_LP_COMPONENT_DIR,
 )
 

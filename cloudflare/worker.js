@@ -522,9 +522,14 @@ async function handleBackupAdmin(request, url, env, op) {
 async function fetchUpstream(request, url, cookie, bodyBuf, host) {
   const upstream = `https://${host}${url.pathname}${url.search}`;
   const headers = new Headers();
+  // ★ ページ（HTML）要求では条件付きヘッダを上流へ渡さない。渡すと Streamlit は index.html が
+  //   同じ限り 304 を返し、ブラウザは「Worker が昔 <head> に注入したスクリプト入り」の古い HTML を
+  //   使い続ける＝worker.js の注入内容を更新しても端末に届かない（2026-12-02 に発覚）。
+  const isPage = (request.headers.get('accept') || '').includes('text/html');
   for (const [k, v] of request.headers.entries()) {
     const kl = k.toLowerCase();
     if (kl === 'host' || kl === 'cookie') continue;   // host と cookie は worker が決める
+    if (isPage && (kl === 'if-none-match' || kl === 'if-modified-since')) continue;
     headers.set(k, v);
   }
   headers.set('Host', host);
@@ -618,6 +623,10 @@ async function proxyHttp(request, url, env) {
     // HTMLRewriter は本文を解凍して再出力するため、圧縮/長さ系ヘッダを除去
     newHeaders.delete('content-encoding');
     newHeaders.delete('content-length');
+    // 注入後の HTML は上流の ETag と対応しないので検証子を外し、端末にキャッシュさせない
+    newHeaders.delete('etag');
+    newHeaders.delete('last-modified');
+    newHeaders.set('cache-control', 'no-store');
     const baseResp = new Response(res.body, {
       status: res.status, statusText: res.statusText, headers: newHeaders,
     });

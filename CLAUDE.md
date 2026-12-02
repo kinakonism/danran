@@ -298,7 +298,7 @@ JS コンポーネントをブラウザにキャッシュさせないため、�
 
 ```python
 _lp_detector = st.components.v1.declare_component(
-    "danran_lp_v187",  # ← v187, v188... と上げる（現在 v187）
+    "danran_lp_v188",  # ← v188, v189... と上げる（現在 v188）
     path=_LP_COMPONENT_DIR,
 )
 ```
@@ -901,24 +901,40 @@ Android・PC 環境では何も起きないか、ブラウザがエラーを出�
 `render_messages`（2s）/`render_room_list`（5s）はナビゲーション後も独立して再実行されるため、  
 冒頭ガード（`_show_rooms`/`current_user`/`view`）がないと遷移直後に旧画面が一瞬ちらつく。両方に必須。
 
-### 写真・動画の送信ループを iframe の中で回さない（2026-12-02）
+### 写真が「複数選ぶと1枚しか送れない／送れない」（2026-12-02）
 
-「複数枚選んでも1枚しか送られない」「メンション（特に @AI）の直後に写真が送れない」の正体。
-送信ループ（圧縮→`/media/upload`→insert を await で順に回す）がコンポーネント iframe の中にあると、
-メッセージ着信（Realtime→`refresh_chat` の full rerun）で iframe が作り直された瞬間に、死んだ iframe の
-await は**二度と再開しない**（エラーもトーストも出ず黙って消える）。1枚目の insert が自分で
-`refresh_chat` を誘発するので、複数枚送信は構造的に1枚で止まっていた。写真を選んでいる最中に
-誰かが投稿した場合は、change ハンドラごと死んで1枚も送られない。
-→ file input・change ハンドラ・送信ループは**親ウィンドウ常駐**（`_danranParentUploader` を
-`toString()` して親へ注入＝`window._danranUp`。`installRealtime` と同じ考え方）。📷 ボタンの
-クリックにも親 realm の `up.open` を直接張る。進捗表示は親側が状態を持ち、ボタンが再注入されたら
-`up.sync()` で引き継ぐ。**注入する関数は iframe 側の変数を参照できない**（引数か `#_danran_cfg` から取る）。
-- 「await をまたぐ処理」を iframe に置くと同じ罠を踏む。数秒かかる処理は親 realm へ。
-- 長押しポップアップも同類（開いた後に iframe が死ぬとボタンが無反応で「✓ 削除」が残り続けた）。
-  `pop._danranOwner` に持ち主の window を記録し、生きた iframe の `sweepOrphanPopup()`（scan 毎）が片付ける。
-  削除確認中の外タップ無効は「入った直後 600ms だけ」（`inDelGrace`）。確認中ずっと無効にすると閉じる手段がなくなる。
-- iOS 対策で `input.value=''` は change 時ではなく**次に開く直前**に行う（選択ファイルの実体を手放させない）。
-- 変更時は `UPLOADER_VER` を上げる（同じページ内で旧版が残っていても差し替わる）。
+**実測した事実**（本番・Chrome）: コンポーネント iframe が作り直されるのは**画面遷移**（ルーム一覧⇄チャット⇄
+プロフィール等）のときだけ。`refresh_chat`・テキスト送信・2秒ポーリングでは作り直されない。
+作り直されると、Chrome 系は死んだ iframe のリスナ・タイマー・await を**一切実行しない**
+（WebKit は一部動くことがあり、挙動が端末で違う）。
+
+原因は2つあった:
+1. **Worker の復帰ウォッチドッグ**（20秒以上 hidden→復帰で即 `location.reload()`）。iOS は写真ピッカー表示中に
+   ページを hidden 扱いにすることがあり、写真を選ぶのに20秒以上かかると戻った瞬間にリロード → 選んだ写真は
+   1枚も（タイミング次第で1枚しか）送られない。入力中のメンション文も消える。複数枚選ぶほど時間がかかるので踏みやすい。
+   → アップローダがピッカー起動時刻 `window._danranPickAt` と `window._danranUp.busy()` を公開し、
+   ウォッチドッグは「ピッカー起因の hidden」「送信中」ならリロードしない。
+2. **送信ループが iframe の中**にあった。送信中に画面遷移すると残りが黙って消える。
+   → file input・change ハンドラ・送信ループは**親ウィンドウ常駐**（`_danranParentUploader` を `toString()` して
+   親へ注入＝`window._danranUp`）。📷 ボタンのクリックにも親 realm の `up.open` を直接張る。進捗表示は親側が
+   状態を持ち、ボタン再注入時に `up.sync()` で引き継ぐ。**注入する関数は iframe 側の変数を参照できない**。
+
+関連して直したもの:
+- **Worker が注入した HTML が端末に届かない罠**: ページ要求の `If-None-Match` を上流へ渡すと Streamlit が 304 を返し、
+  ブラウザは「昔の注入スクリプト入り」のキャッシュを使い続ける（worker.js の注入を直しても反映されない）。
+  → ページ要求では条件付きヘッダを落とし、HTML 応答は `etag` を外して `cache-control: no-store`。
+- **長押しポップアップ**: 開いた後に持ち主の iframe が死ぬとボタンが無反応で「✓ 削除」が残り続けた。
+  `pop._danranOwner` に持ち主を記録し、生きた iframe の `sweepOrphanPopup()`（scan 毎）が片付ける。
+  削除確認中の外タップ無効は入った直後 600ms だけ（`inDelGrace`）。ずっと無効にすると閉じる手段がなくなる。
+- **「1回だけ張る」常駐フック**（メンション補完・送信検知）: 最初の iframe 所有のままだと、Chrome 系では遷移を
+  1回挟むだけで「@ を打っても候補が出ない」。`takeOverHook()` で scan 毎に生きた iframe へ付け替える
+  （前の持ち主のリスナは外す。登録順＝発火順なのでメンション→送信の順を保つ）。
+- iOS 対策で `input.value=''` は change 時ではなく**次に開く直前**に行う。
+- アップローダ変更時は `UPLOADER_VER` を上げる。
+
+**検証方法**: ログインはパスワード不要で再現できる — `sessions` に行を足して `localStorage.danran_session` に入れる。
+スマホ幅は同一オリジンのページ（`/manifest.json`）に 390px の iframe を作ってアプリを入れる。家族に見えない
+検証は「メンバーが自分だけの一時ルーム」を作って行い、終わったらルーム・メッセージ・セッションを消す。
 
 ### メッセージ削除は user_id で認可
 
@@ -938,7 +954,7 @@ uv run python run.py
 # → MCP ツール: mcp__supabase__get_logs
 
 # コンポーネントキャッシュが怪しいとき
-# → "danran_lp_v187" の数字をインクリメント（現在 v187）
+# → "danran_lp_v188" の数字をインクリメント（現在 v188）
 
 # iOS PWA など画面にログを出せない環境のデバッグ
 # → JS 側: 色付きの fixed div を一定時間表示する _dbg(color,msg) 方式、
